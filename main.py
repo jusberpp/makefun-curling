@@ -1,0 +1,1 @@
+print("Curling game entry")

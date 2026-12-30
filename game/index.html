@@ -6852,13 +6852,25 @@ function throwSound(power){if(!AC||muted)return;var t=AC.currentTime; /* 投掷�
   o.frequency.setValueAtTime(300,t);o.frequency.exponentialRampToValueAtTime(150,t+0.14);
   g.gain.setValueAtTime(0.10,t);g.gain.exponentialRampToValueAtTime(0.0001,t+0.16);
   o.connect(g);g.connect(sfxGain);o.start(t);o.stop(t+0.18);}
-function clack(v){if(!AC||muted)return;var t=AC.currentTime; /* 碰撞：花岗岩脆响 */
-  var vol=Math.min(0.5,0.08+v*0.38);
-  noiseBurst(t,0.07,3400,"highpass",vol*0.7);
+function clack(v){if(!AC||muted)return;var t=AC.currentTime;
+  /* 碰撞：三层花岗岩声——高频脆响定音头、中频石体共鸣、低频闷响给重量；
+     音高与音量随撞击速度连续变化（轻碰低沉、重撞明亮），不用随机音高，
+     避免同一力度每次听感乱跳；总音量封顶防爆音。 */
+  var k=Math.max(0,Math.min(1,v/1.6)); /* 撞击强度 0..1 */
+  var vol=Math.min(0.46,0.05+k*0.41);
+  noiseBurst(t,0.05+k*0.04,2800+k*1800,"highpass",vol*0.65);
+  noiseBurst(t,0.09,900+k*500,"bandpass",vol*0.35,2.2);
   var o=AC.createOscillator(),g=AC.createGain();o.type="triangle";
-  o.frequency.value=1900+Math.random()*600;
-  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(0.0001,t+0.10);
-  o.connect(g);g.connect(sfxGain);o.start(t);o.stop(t+0.12);}
+  o.frequency.setValueAtTime(1500+k*900,t);
+  o.frequency.exponentialRampToValueAtTime(900+k*500,t+0.09);
+  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(0.0001,t+0.10+k*0.05);
+  o.connect(g);g.connect(sfxGain);o.start(t);o.stop(t+0.18);
+  if(k>0.25){var o2=AC.createOscillator(),g2=AC.createGain();o2.type="sine";
+    o2.frequency.setValueAtTime(180+k*90,t);
+    o2.frequency.exponentialRampToValueAtTime(90,t+0.13);
+    g2.gain.setValueAtTime(vol*0.55*(k-0.25)/0.75,t);
+    g2.gain.exponentialRampToValueAtTime(0.0001,t+0.15);
+    o2.connect(g2);g2.connect(sfxGain);o2.start(t);o2.stop(t+0.17);}}
 function chime(good){if(!AC||muted)return; /* 得分/过关小号角，失败下行 */
   var notes=good?[72,76,79,84,79,84]:[64,60,57];
   notes.forEach(function(m,i){var t=AC.currentTime+i*(good?0.11:0.16);
@@ -6960,23 +6972,32 @@ function playerThrow(){if(!canThrow())return;
 }
 /* AI：评估营区形势，占位/击打/守营 */
 function aiThrow(){
+  /* AI 难度梯度：简单常失误且很少击打，普通攻守兼备，困难几乎必击打
+     你的最优壶、领先时投保护壶（guard）挡在营前，且落点误差最小。 */
   var diff=parseInt($("diff").value,10);
-  var err=[0.030,0.016,0.007][diff],perr=[7,4,2][diff];
+  var err=[0.034,0.017,0.006][diff],perr=[8,4,1.6][diff];
+  var takeoutP=[0.40,0.72,0.93][diff];
   var yours=Engine.bodies.filter(function(b){return b.alive&&b.team==="you"&&inHouse(b);})
     .sort(function(a,b){return distHouse(a)-distHouse(b);});
   var mine=Engine.bodies.filter(function(b){return b.alive&&b.team==="ai"&&inHouse(b);})
     .sort(function(a,b){return distHouse(a)-distHouse(b);});
   var aim,power,spin=(Math.random()<.5?-1:1)*(0.7+Math.random()*0.7);
-  var takeout=yours.length&&(!mine.length||distHouse(yours[0])<distHouse(mine[0])-0.05)&&Math.random()<0.75;
+  var takeout=yours.length&&(!mine.length||distHouse(yours[0])<distHouse(mine[0])-0.05)&&Math.random()<takeoutP;
+  var guard=false;
   if(takeout){var t=yours[0];aim=Math.atan2(t.x,t.y-0.7);
     power=76+Math.min(18,distHouse(t)*4);spin*=0.35;}
+  else if(diff>=1&&mine.length&&distHouse(mine[0])<0.55&&(!yours.length||distHouse(mine[0])<distHouse(yours[0]))){
+    /* 自己壶占优：在营前投保护壶，挡住你直击的路线，力度收小停在营前 */
+    guard=true;
+    var gx=mine[0].x*0.55,gy=HOUSE_Y-1.55;
+    aim=Math.atan2(gx,gy-0.7);power=48+Math.random()*4;spin*=0.6;}
   else{var tx=(Math.random()-.5)*0.7,ty=HOUSE_Y+(Math.random()-.5)*0.8;
     if(mine.length&&distHouse(mine[0])<0.5){tx=(Math.random()<.5?-1:1)*0.75;ty=HOUSE_Y-1.15;}
     aim=Math.atan2(tx,ty-0.7);power=57+Math.random()*7;}
   aim+=(Math.random()-.5)*2*err-(spin>0?1:-1)*0.030*Math.abs(spin);
   power+=(Math.random()-.5)*2*perr;
   doThrow("ai",aim,Math.max(20,Math.min(100,power)),spin);
-  msg(takeout?"AI 选择<b>击打</b>你的好壶！":"AI 投壶进营……");
+  msg(takeout?"AI 选择<b>击打</b>你的好壶！":guard?"AI 投出<b>保护壶</b>守营……":"AI 投壶进营……");
 }
 /* ---- 对战流程 ---- */
 function startMatch(){
